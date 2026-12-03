@@ -1,0 +1,84 @@
+# Liveness check for gemma-4-31b that also catches a stalled engine.
+#
+# /health alone is not enough: it answers 200 as long as the API server and
+# the engine process are up, also when the engine has stopped producing
+# tokens. Requests then hang until the caller gives up, and the pod stays
+# Running and Ready.
+#
+# The script checks /health first. Then it reads vLLM's own counters from
+# /metrics: if requests are running or waiting and the count of generated
+# tokens has not moved for STALL_SECONDS, the engine is stalled and the script
+# fails. An idle server does not count as stalled. If the counters cannot be
+# read, the script passes, so a renamed metric in a newer vLLM cannot cause
+# restarts; it then behaves like the plain /health probe.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gemma-4-31b-probe
+  labels:
+    app: gemma-4-31b
+data:
+  liveness.py: |
+    import json, os, sys, time, urllib.request
+
+    BASE = os.environ.get("PROBE_BASE_URL", "http://127.0.0.1:8000")
+    STALL_SECONDS = float(os.environ.get("STALL_SECONDS", "300"))
+    STATE = os.environ.get("PROBE_STATE_FILE", "/tmp/liveness-state.json")
+
+    def get(path, timeout):
+        with urllib.request.urlopen(BASE + path, timeout=timeout) as r:
+            return r.status, r.read().decode("utf-8", "replace")
+
+    def total(text, name):
+        # Sum of all samples of one metric, whatever its labels. None if absent.
+        found, value = False, 0.0
+        for line in text.splitlines():
+            if line.startswith(name) and line[len(name):len(name) + 1] in ("{", " "):
+                try:
+                    value += float(line.rsplit(" ", 1)[1])
+                    found = True
+                except ValueError:
+                    pass
+        return value if found else None
+
+    try:
+        status, _ = get("/health", 4)
+    except Exception as e:
+        print("health: %s" % e)
+        sys.exit(1)
+    if status != 200:
+        print("health: HTTP %s" % status)
+        sys.exit(1)
+
+    try:
+        _, metrics = get("/metrics", 4)
+        tokens = total(metrics, "vllm:generation_tokens_total")
+        running = total(metrics, "vllm:num_requests_running")
+        waiting = total(metrics, "vllm:num_requests_waiting")
+    except Exception as e:
+        print("metrics unreadable, passing: %s" % e)
+        sys.exit(0)
+    if tokens is None or running is None:
+        print("metrics missing, passing")
+        sys.exit(0)
+
+    now = time.time()
+    busy = running + (waiting or 0) > 0
+    try:
+        with open(STATE) as f:
+            state = json.load(f)
+    except Exception:
+        state = None
+
+    if not busy or state is None or state.get("tokens") != tokens:
+        # Idle, first run, or tokens moved: remember where and when.
+        with open(STATE, "w") as f:
+            json.dump({"tokens": tokens, "since": now}, f)
+        sys.exit(0)
+
+    stalled = now - state["since"]
+    if stalled > STALL_SECONDS:
+        print("stalled: %d running, %d waiting, no token for %ds"
+              % (running, waiting or 0, stalled))
+        sys.exit(1)
+    sys.exit(0)
