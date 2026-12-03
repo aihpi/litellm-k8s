@@ -99,10 +99,15 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 3
+          # Liveness also catches a stalled engine: /health keeps answering
+          # 200 while requests hang and no token is produced. The script is in
+          # configmap.yaml, with the reasoning. Timing: a dead port restarts
+          # the container after 5 x 30s as before; a stall after STALL_SECONDS
+          # (300s without a generated token while requests are active) plus
+          # those 5 x 30s, so about 7.5 minutes.
           livenessProbe:
-            httpGet:
-              path: /health
-              port: 8000
+            exec:
+              command: ["python3", "/probe/liveness.py"]
             periodSeconds: 30
             timeoutSeconds: 10
             failureThreshold: 5
@@ -119,6 +124,9 @@ spec:
               mountPath: /root/.cache/huggingface
             - name: adapters
               mountPath: /adapters
+            - name: probe
+              mountPath: /probe
+              readOnly: true
             # Default /dev/shm is 64 MiB. Four TP workers plus NCCL exhaust it and a
             # worker dies by SIGBUS with no traceback (2026-11-02: pod sat Ready but
             # dead on :8000, then every in-place restart died at add_lora). Same
@@ -137,6 +145,9 @@ spec:
         - name: adapters
           persistentVolumeClaim:
             claimName: gemma-4-31b-adapters
+        - name: probe
+          configMap:
+            name: gemma-4-31b-probe
         - name: shm
           emptyDir:
             medium: Memory
