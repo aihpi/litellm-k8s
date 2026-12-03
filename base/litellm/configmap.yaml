@@ -192,6 +192,31 @@ data:
           api_key: dummy
           input_cost_per_token: 1.4e-7    # $0.14 / 1M
           output_cost_per_token: 4.0e-7   # $0.40 / 1M
+          # Fail requests that wait for an engine slot instead of hanging.
+          # 2026-12-03: requests waited up to 40 min without a first token
+          # behind two runaway generations, with no error, because the
+          # LiteLLM default is 6000 s.
+          # stream_timeout replaces timeout for streams. It is a per-read
+          # socket timeout, not a total deadline: it fires after 120 s
+          # without a byte, which includes the wait for the first token,
+          # because vLLM sends the headers at once. A stream that keeps
+          # producing tokens never hits it; the 8192-token vLLM cap bounds
+          # those.
+          # timeout (non-streaming): the longest legitimate answer, 8192
+          # tokens at about 25 tok/s, takes about 6 min.
+          # LiteLLM 1.111 retries a timeout twice (DEFAULT_MAX_RETRIES = 2),
+          # each time as a new upstream request, so a caller can wait up to
+          # 3x these values. The proxy holds back the response headers until
+          # the first chunk, so a streaming client sees nothing until then.
+          # gemma-4-31b also has a DB row that gets half of the traffic, and
+          # a value here only reaches this config row. The DB row and the
+          # four adapter rows carry the same values via POST /model/update.
+          # Under 1.111 that call resets merge_reasoning_content_in_choices
+          # and four other booleans to false unless the payload sets them,
+          # and the gemma-4-31b DB row has merge_reasoning_content_in_choices
+          # true.
+          timeout: 600
+          stream_timeout: 120
       - model_name: qwen-3-5-9b
         litellm_params:
           model: openai/qwen-3-5-9b

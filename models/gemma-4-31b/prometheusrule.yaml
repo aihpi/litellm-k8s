@@ -1,0 +1,40 @@
+# Alert when requests pile up in front of gemma-4-31b.
+#
+# The engine has only two slots (--max-num-seqs 2). When both are held by long
+# generations, new requests wait without a first token, and /health and the
+# liveness probe stay green because the engine is working. 2026-12-03: two
+# runaway generations held both slots for about 41 min, and up to 26 requests
+# queued. Over the 30 days before, waiting > 5 for 5 min happened only during
+# that incident.
+#
+# Prometheus loads rules from any namespace that carry the label
+# `release: monitoring` (ruleSelector of monitoring-kube-prometheus-prometheus).
+# Alertmanager currently has only the "null" receiver, so this alert shows in
+# Prometheus and Alertmanager but sends no message until a receiver is added.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: gemma-4-31b
+  labels:
+    app: gemma-4-31b
+    release: monitoring
+spec:
+  groups:
+    - name: gemma-4-31b
+      rules:
+        - alert: GemmaRequestQueueBacklog
+          expr: |
+            sum by (namespace, model_name) (
+              vllm:num_requests_waiting{namespace="litellm", model_name="gemma-4-31b"}
+            ) > 5
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "gemma-4-31b: {{ $value }} requests waiting for an engine slot"
+            description: >-
+              More than 5 requests have waited for one of the two engine slots
+              for 5 minutes. Check vllm:num_requests_running and the running
+              requests in LiteLLM_SpendLogs: long generations, for example ones
+              that ran to the output cap, block the queue while /health stays
+              green.

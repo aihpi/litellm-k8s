@@ -55,6 +55,18 @@ spec:
                 echo "Auto-discovered LoRA adapters: $LORA_ARGS"
               fi
 
+              # Output cap. In vLLM 0.20, max_new_tokens from
+              # --override-generation-config is both the default and a hard cap:
+              # get_max_tokens takes the min with the request's max_tokens, and a
+              # longer request ends with finish_reason "length", no error. It
+              # applies to the LoRA adapters too. The override is merged into
+              # generation_config.json, so temperature/top_k/top_p stay.
+              # 2026-12-03: two requests looped to the 65,536-token context limit
+              # (about 62k tokens, 41 min each) and held both --max-num-seqs
+              # slots. Up to 26 requests queued without a first token, while
+              # /health stayed green. In the 60 days before, no other request
+              # went above 4,225 tokens. At about 25 tok/s, 8192 ends a runaway
+              # after about 5.5 min.
               exec python3 -m vllm.entrypoints.openai.api_server \
                 --model google/gemma-4-31B-it \
                 --served-model-name gemma-4-31b \
@@ -62,6 +74,7 @@ spec:
                 --dtype bfloat16 \
                 --max-model-len 65536 \
                 --max-num-seqs 2 \
+                --override-generation-config '{"max_new_tokens": 8192}' \
                 --max-num-batched-tokens 4096 \
                 --enable-chunked-prefill \
                 --gpu-memory-utilization 0.95 \
