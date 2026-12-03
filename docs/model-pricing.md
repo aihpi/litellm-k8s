@@ -77,6 +77,15 @@ per request depending on which deployment the router picked. That's why both
 sources carry identical values here, and why the drift check in
 [Refreshing the numbers](#refreshing-the-numbers) is worth running after any edit.
 
+The same holds for every other `litellm_params` key, not only costs. Until
+3 December 2026 the `gemma-4-31b` DB row had `merge_reasoning_content_in_choices:
+true` and the config row didn't. A streaming request with thinking turned on
+got its reasoning inside `content` as `<think>…</think>` or in
+`reasoning_content`, depending on which row the router picked. The DB row was
+then renamed to `gemma-4-31b-reasoning`, with thinking on by default, so
+`gemma-4-31b` is now served by the config row alone (see
+[Model Inventory](model-inventory.md)).
+
 For the same reason, don't add the eight DB-only models (`granite-4-h-tiny`,
 `minilm-embedding`, `ministral-3-14b`, `qwen3-omni`, `qwen3-vl-32b`,
 `qwen3-vl-embedding-8b`, `qwen3-8-27b`, `qwen3-reranker-4b`) to the configmap. They are fully priced via
@@ -140,10 +149,19 @@ costs to serve.
 ## How the costs reach the database
 
 Costs live in **`litellm_params`**, not `model_info`. Both placements work for
-config-defined models, but `POST /model/update` — the only way to backfill a
-model already registered in Postgres — persists `litellm_params` only; it reads
-`model_info` purely to resolve `model_info.id`. One placement for both paths
-keeps the config and the DB catalog directly comparable.
+config-defined models, but the DB backfill path writes `litellm_params`. One
+placement for both paths keeps the config and the DB catalog directly comparable.
+
+**Use `PATCH /model/{model_id}/update`, not `POST /model/update`, to change a
+DB row.** In LiteLLM 1.111.0, POST rebuilds `litellm_params` from the request
+model instead of the stored row. Five booleans default to `False` there rather
+than `None`, so a POST that leaves them out resets them on the row:
+`merge_reasoning_content_in_choices`, `allow_client_keepalive_override`,
+`use_in_pass_through`, `use_litellm_proxy`, `use_xai_oauth`. Keys that aren't
+declared fields, such as `guardrails`, are dropped. PATCH starts from the stored
+row and overlays only the keys you send; to delete a key, pass it in
+`litellm_params_to_remove`. After editing a DB model in the LiteLLM UI, check
+those five flags on the row too.
 
 LiteLLM's router copies every `CustomPricingLiteLLMParams` field out of
 `litellm_params` into its in-memory model cost map at load time, which is what
@@ -173,7 +191,8 @@ registers from, so newly-added models arrive with costs already attached.
 ### Applying costs to already-registered models
 
 The 13 catalog models are already in Postgres, so `/model/new` skips them —
-`set-model-costs.sh` backfills via `/model/update`:
+`set-model-costs.sh` backfills via `PATCH /model/{model_id}/update`, sending only
+the cost keys whose stored value differs from the catalog:
 
 ```bash
 export LITELLM_MASTER_KEY=<master-key>
@@ -182,20 +201,20 @@ export LITELLM_URL=https://api.aisc.hpi.de
 ./scripts/set-model-costs.sh
 ```
 
-It reports three outcomes per model: `update` (DB row rewritten), `config`
-(config.yaml-backed — `/model/update` rejects these, set the cost in the
-configmap instead), and `skip` (not registered with the proxy). A model listed in
+It reports four outcomes per model: `update` (cost keys patched on the DB row),
+`same` (DB row already matches the catalog, no write), `config` (config.yaml-backed —
+the update endpoints reject these, set the cost in the configmap instead), and
+`skip` (not registered with the proxy). A model listed in
 both places has two rows and only the DB one is updated — but the router
 load-balances across both deployments and each prices with its own fields, so
 the configmap value must be updated to match or that model's spend will vary
 per request. See [Keep config.yaml and the catalog in sync](#keep-configyaml-and-the-catalog-in-sync).
 
-Restart is not required — `/model/update` refreshes the router in place. Config
-map changes do need a rollout:
-
-```bash
-kubectl apply -k base && kubectl rollout restart deploy/litellm -n litellm
-```
+Restart is not required — the PATCH refreshes the router in place. Configmap
+changes do need a rollout: config.yaml is read only at startup. Prod is synced by
+Argo CD from `main`, so bump the `rollout/restart` annotation in
+[base/litellm/deployment.yaml](../base/litellm/deployment.yaml) in the same
+change and sync `litellm-prod-app`, rather than applying the repo by hand.
 
 ### Verifying it worked
 

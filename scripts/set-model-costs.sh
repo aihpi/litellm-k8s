@@ -2,21 +2,30 @@
 set -euo pipefail
 
 # Push per-token costs from scripts/model-catalog.json onto models that are
-# ALREADY registered in the LiteLLM DB, via POST /model/update.
+# ALREADY registered in the LiteLLM DB, via PATCH /model/{model_id}/update.
 #
 # Why a separate script from sync-models-to-db.sh: /model/new refuses to touch a
 # model_name the proxy already knows, so it can't backfill prices onto the
-# existing catalog. /model/update can, but only for DB-backed models — rows that
-# come from base/litellm/configmap.yaml return 400 ("Model in config"). Those get
-# their costs from the configmap's litellm_params instead; this script reports
-# them so you can tell the two cases apart.
+# existing catalog. PATCH can, but only for DB-backed models — rows that come
+# from base/litellm/configmap.yaml return 400 ("Cannot edit config-based
+# model"). Those get their costs from the configmap's litellm_params instead;
+# this script reports them so you can tell the two cases apart.
 #
-# Placement note: costs go in litellm_params, not model_info. /model/update
-# persists litellm_params only — it reads model_info purely to resolve
-# model_info.id. LiteLLM's router copies every CustomPricingLiteLLMParams field
-# out of litellm_params into the model cost map at load time, so spend tracking
-# picks them up. Sending only the cost keys is safe: the endpoint merges against
-# the existing row, and any field left unset falls back to its stored value.
+# Why PATCH and not POST /model/update (LiteLLM 1.111.0): POST builds the new
+# litellm_params from the request model, not from the stored row. Five booleans
+# in GenericLiteLLMParams default to False rather than None, so every POST that
+# leaves them out resets them on the row: merge_reasoning_content_in_choices,
+# allow_client_keepalive_override, use_in_pass_through, use_litellm_proxy,
+# use_xai_oauth. Keys that aren't declared fields (e.g. guardrails) are dropped
+# from the row entirely. PATCH starts from the stored params and overlays only
+# the keys sent (exclude_unset), so everything else on the row stays as it is.
+#
+# Placement note: costs go in litellm_params, not model_info. LiteLLM's router
+# copies every CustomPricingLiteLLMParams field out of litellm_params into the
+# model cost map at load time, so spend tracking picks them up.
+#
+# Each write makes the proxy reload its model list, so rows whose costs already
+# match the catalog are skipped rather than rewritten.
 #
 # Usage:
 #   export LITELLM_MASTER_KEY=sk-...
@@ -44,7 +53,7 @@ CATALOG="$(dirname "$0")/model-catalog.json"
 
 model_info=$(curl -sS -f "${LITELLM_URL}/model/info" -H "Authorization: Bearer ${MASTER_KEY}")
 
-updated=0 skipped=0 config_only=0 failed=0
+updated=0 unchanged=0 skipped=0 config_only=0 failed=0
 
 # One "<model_name>\t<cost_json>" line per catalog entry that defines any *cost*
 # field. Not every model is priced per token: qwen-image-edit carries
@@ -56,11 +65,14 @@ while IFS=$'\t' read -r name costs; do
 
   # A model_name can appear twice in /model/info (once from config.yaml, once
   # from the DB). Only DB-backed rows are updatable, and each has its own id.
-  ids=$(jq -r --arg n "${name}" \
-    '.data[] | select(.model_name == $n and .model_info.db_model == true) | .model_info.id' \
+  # /model/info doesn't mask cost fields (the "cost" key segment overrides the
+  # "token" pattern), so their current values can be compared directly.
+  rows=$(jq -c --arg n "${name}" \
+    '.data[] | select(.model_name == $n and .model_info.db_model == true)
+     | {id: .model_info.id, current: (.litellm_params // {})}' \
     <<<"${model_info}")
 
-  if [ -z "${ids}" ]; then
+  if [ -z "${rows}" ]; then
     if jq -e --arg n "${name}" '.data[] | select(.model_name == $n)' <<<"${model_info}" >/dev/null; then
       echo "config: ${name} (config.yaml model — set costs in base/litellm/configmap.yaml)"
       config_only=$((config_only + 1))
@@ -71,28 +83,41 @@ while IFS=$'\t' read -r name costs; do
     continue
   fi
 
-  while IFS= read -r id; do
-    [ -n "${id}" ] || continue
-    payload=$(jq -cn --arg n "${name}" --arg id "${id}" --argjson c "${costs}" \
-      '{model_name: $n, litellm_params: $c, model_info: {id: $id}}')
+  while IFS= read -r row; do
+    [ -n "${row}" ] || continue
+    id=$(jq -r '.id' <<<"${row}")
+
+    # Only the cost keys whose stored value differs from the catalog.
+    changed=$(jq -c --argjson c "${costs}" \
+      '.current as $cur | $c | with_entries(select(.value != $cur[.key]))' <<<"${row}")
+
+    if [ "${changed}" = "{}" ]; then
+      echo "same:   ${name} [${id}]"
+      unchanged=$((unchanged + 1))
+      continue
+    fi
+
+    diff=$(jq -r --argjson c "${changed}" \
+      '.current as $cur | $c | to_entries | map("\(.key) \($cur[.key] // "unset") -> \(.value)") | join(", ")' \
+      <<<"${row}")
 
     if [ "${DRY_RUN}" = true ]; then
-      echo "dry:    ${name} [${id}] <- ${costs}"
+      echo "dry:    ${name} [${id}] ${diff}"
       updated=$((updated + 1))
       continue
     fi
 
-    if curl -sS -f -X POST "${LITELLM_URL}/model/update" \
+    if curl -sS -f -X PATCH "${LITELLM_URL}/model/${id}/update" \
       -H "Authorization: Bearer ${MASTER_KEY}" \
       -H "Content-Type: application/json" \
-      -d "${payload}" >/dev/null; then
-      echo "update: ${name} [${id}] <- ${costs}"
+      -d "$(jq -cn --argjson c "${changed}" '{litellm_params: $c}')" >/dev/null; then
+      echo "update: ${name} [${id}] ${diff}"
       updated=$((updated + 1))
     else
       echo "FAILED: ${name} [${id}]" >&2
       failed=$((failed + 1))
     fi
-  done <<<"${ids}"
+  done <<<"${rows}"
 done < <(jq -r '
   .models[]
   | select(.litellm_params | to_entries | any(.key | test("cost")))
@@ -100,9 +125,9 @@ done < <(jq -r '
   | @tsv' "${CATALOG}")
 
 if [ "${DRY_RUN}" = true ]; then verb="would update"; else verb="updated"; fi
-echo "done: ${updated} ${verb}, ${skipped} skipped, ${config_only} config-only, ${failed} failed"
+echo "done: ${updated} ${verb}, ${unchanged} unchanged, ${skipped} skipped, ${config_only} config-only, ${failed} failed"
 
-if [ "${DRY_RUN}" = false ] && [ "${failed}" -eq 0 ]; then
+if [ "${DRY_RUN}" = false ] && [ "${failed}" -eq 0 ] && [ "${updated}" -gt 0 ]; then
   echo
   echo "Costs now visible to the proxy:"
   # Image models price per image, not per token, so report them on their own line
