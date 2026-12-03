@@ -77,11 +77,14 @@ per request depending on which deployment the router picked. That's why both
 sources carry identical values here, and why the drift check in
 [Refreshing the numbers](#refreshing-the-numbers) is worth running after any edit.
 
-The same holds for every other `litellm_params` key, not only costs. In
-December 2026 the `gemma-4-31b` DB row had `merge_reasoning_content_in_choices:
+The same holds for every other `litellm_params` key, not only costs. Until
+3 December 2026 the `gemma-4-31b` DB row had `merge_reasoning_content_in_choices:
 true` and the config row didn't. A streaming request with thinking turned on
 got its reasoning inside `content` as `<think>…</think>` or in
-`reasoning_content`, depending on which row the router picked.
+`reasoning_content`, depending on which row the router picked. The DB row was
+then renamed to `gemma-4-31b-reasoning`, with thinking on by default, so
+`gemma-4-31b` is now served by the config row alone (see
+[Model Inventory](model-inventory.md)).
 
 For the same reason, don't add the eight DB-only models (`granite-4-h-tiny`,
 `minilm-embedding`, `ministral-3-14b`, `qwen3-omni`, `qwen3-vl-32b`,
