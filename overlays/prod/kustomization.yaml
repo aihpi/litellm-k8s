@@ -65,14 +65,14 @@ replicas:
     count: 0
 
 images:
-  # KISENO agent runner, built from aihpi/tool-litellm@b906922. Pinned by hand;
+  # KISENO agent runner, built from aihpi/tool-litellm@35bfe9d. Pinned by hand;
   # the pin bot only rewrites the tool-litellm entry at the end of this list.
   - name: ghcr.io/aihpi/tool-kiseno-agent-runner
-    digest: sha256:173f13c6c6f73e7e3f1820685af0183600a87c0939c6b96395c37557ce7576b9
-  # Qwen-Bot, built from aihpi/tool-litellm@b906922. Pinned by hand like the
+    digest: sha256:aeec9848bc6dabbbd0a9380e81ddb6616ecccc022e9b050f96d9de7aabc474f3
+  # Qwen-Bot, built from aihpi/tool-litellm@35bfe9d. Pinned by hand like the
   # runner.
   - name: ghcr.io/aihpi/tool-kiseno-slack-bot
-    digest: sha256:32e226977e7fe5a3955415a24c3c114ab0d9047a71cec1efb973494153088759
+    digest: sha256:7a3eeea08926132d29e9b3c12f3c93a384f4239dedf7cb1feb0313cb24176b18
   # Used in prod only by the kisz-key-expiry CronJob. Built from
   # aihpi/tool-litellm@bb97c3a (exempt teams, two-extension rule).
   # Pinned by hand; the pin bot only rewrites the tool-litellm entry below.
