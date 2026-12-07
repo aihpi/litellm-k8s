@@ -79,4 +79,4 @@ images:
   - name: ghcr.io/aihpi/tool-kisz-auth-wrapper
     digest: sha256:a73248e471dc005d26a1a6a053038f0dfa9ca69eb4c8510f4dbb6cb129529500
   - name: ghcr.io/aihpi/tool-litellm
-    digest: sha256:3dec6ccc0b5ae78be1e9a133a7e6cb5dbe3913f79ecadfa9ba33afe9f3a6f37e
+    digest: sha256:5d64f70bd000975222fe8dcace26b05a076bb5254662aaf8d071e8cb5c8fc5d6
