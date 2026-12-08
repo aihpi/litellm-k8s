@@ -11,6 +11,12 @@ spec:
     metadata:
       labels:
         app: nginx-proxy
+      annotations:
+        # nginx.conf is mounted with subPath, so a ConfigMap change never
+        # reaches running pods, and nginx only reads it at startup. Bump this
+        # value together with any change to nginx-config so the Argo sync rolls
+        # the pods.
+        rollout/restart: "2026-12-08T15:54:04Z"
     spec:
       containers:
         - name: nginx
