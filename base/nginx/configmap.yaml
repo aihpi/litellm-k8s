@@ -90,6 +90,33 @@ data:
           proxy_redirect            off;
         }
 
+        # Audio uploads for speech-to-text: /v1/audio/transcriptions and
+        # /translations, plus the same routes without /v1. nginx's default
+        # client_max_body_size of 1 MB rejected them with 413. 100m matches
+        # VLLM_MAX_AUDIO_CLIP_FILESIZE_MB=100 on whisper-large-v3, so a larger
+        # body would fail there anyway. One hour of 16 kHz mono fits when it is
+        # compressed (MP3 at 32 kbit/s is about 14 MB), but not as 16-bit WAV
+        # (115 MB). Request buffering is off so nginx streams the upload to
+        # LiteLLM instead of writing it to disk first. The read timeout covers
+        # the transcription itself, because the response only arrives when it
+        # is done.
+        location ~ ^/(v1/)?audio/ {
+          proxy_pass http://litellm_backend;
+
+          proxy_http_version 1.1;
+          proxy_set_header Host              $host;
+          proxy_set_header X-Real-IP         $remote_addr;
+          proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $scheme;
+
+          client_max_body_size      100m;
+          proxy_request_buffering   off;
+          proxy_buffering           off;
+          proxy_read_timeout        600s;
+          proxy_send_timeout        600s;
+          proxy_redirect            off;
+        }
+
         location / {
           # Use $request_uri to ensure query strings and special paths
           # are passed exactly as they arrived.
