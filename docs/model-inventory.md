@@ -8,7 +8,7 @@ Per-token costs for every model below are in [Model Pricing](model-pricing.md); 
 
 | | config.yaml + DB | config.yaml only | DB only |
 | --- | --- | --- | --- |
-| Models | `llama-3-3-70b`, `gpt-oss-120b`, `qwen-3-5-9b`, `octen-embedding-8b`, `qwen-image-edit` | `gemma-4-31b` | `granite-4-h-tiny`, `ministral-3-14b`, `qwen3-omni`, `qwen3-vl-32b`, `qwen3-vl-embedding-8b`, `minilm-embedding`, `qwen3-8-27b`, `qwen3-reranker-4b`, `gemma-4-31b-reasoning` |
+| Models | `llama-3-3-70b`, `gpt-oss-120b`, `qwen-3-5-9b`, `octen-embedding-8b`, `qwen-image-edit` | `gemma-4-31b` | `granite-4-h-tiny`, `ministral-3-14b`, `qwen3-omni`, `qwen3-vl-32b`, `qwen3-vl-embedding-8b`, `minilm-embedding`, `qwen3-8-27b`, `qwen3-reranker-4b`, `gemma-4-31b-reasoning`, `whisper-large-v3` |
 | Costs set in | both, kept identical | config.yaml and [model-catalog.json](../scripts/model-catalog.json), kept identical | [model-catalog.json](../scripts/model-catalog.json) |
 
 `gemma-4-31b-reasoning` is not a separate deployment but a second LiteLLM name on gemma-4-31b, with thinking switched on (see the table below). It was the DB twin of `gemma-4-31b`, renamed on 2026-12-03. Until then `gemma-4-31b` had two router deployments that differed in `merge_reasoning_content_in_choices`, and streaming clients that enabled thinking got `<think>` in `content` on about half of their requests. Running `sync-models-to-db.sh --all` would create a DB twin of `gemma-4-31b` again.
@@ -31,5 +31,6 @@ Not registered with LiteLLM: `dinov3-embeddings-api` — deployed and serving, b
 | octen-embedding-8b | octen-embedding-8b-service | Embedding model (4096 dims) |
 | qwen3-vl-embedding-8b | qwen3-vl-embedding-8b-service | Vision-language embedding model |
 | qwen3-reranker-4b | qwen3-reranker-4b-service | Cross-encoder reranker (Qwen3-Reranker-4B, BF16) on one A30. Cohere-style `/v1/rerank` via `hosted_vllm/`, 16K tokens max per query+document pair. Spend logs 0 for now, see [Model Pricing](model-pricing.md#caveats-worth-knowing-before-you-trust-a-number) |
+| whisper-large-v3 | whisper-large-v3-service | Speech recognition (`openai/whisper-large-v3`) on one A30, vLLM 0.20.0. OpenAI-style `/v1/audio/transcriptions`; plain Whisper, no speaker diarization. The pod installs the vLLM audio extra at start (see deployment.yaml) |
 | minilm-embedding | minilm-embedding-service | all-MiniLM-L6-v2 on text-embeddings-inference (CPU) |
 | dinov3-embeddings-api | dinov3-embeddings-api-service | Image embeddings (DINOv3); custom API (`images: [...]` payload), **not** OpenAI-compatible, not registered in LiteLLM |

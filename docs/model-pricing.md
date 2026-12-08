@@ -54,6 +54,7 @@ USD per 1M tokens. `n` = number of serverless providers surveyed.
 | `octen-embedding-8b` | qwen/qwen3-embedding-8b | 0.04 | 0 | 5 | median (0.01–0.10) |
 | `qwen3-vl-embedding-8b` | qwen/qwen3-embedding-8b | 0.04 | 0 | 5 | **proxy** — same as above |
 | `qwen3-reranker-4b` | Qwen/Qwen3-Reranker-4B | 0.025 | 0 | 1 | sole provider (DeepInfra, surveyed 2026-09-07); **spend logs 0 today**, see note |
+| `whisper-large-v3` | openai/whisper-large-v3 | $0.09/audio hour | — | 4 | not per token: USD per audio hour. Median of DeepInfra 0.027, Together 0.09, Fireworks 0.09, Groq 0.111 (surveyed 2026-12-08; DeepInfra and Together from OpenRouter and aggregators, not their own pricing pages); registered as `input_cost_per_second: 2.5e-5`; **spend logs 0 today**, see note |
 | `minilm-embedding` | sentence-transformers/all-MiniLM-L6-v2 | 0.005 | 0 | 1 | sole provider |
 | `qwen-image-edit` | image gen/edit market average | $0.04/image | — | 18 | mean of mainstream image APIs |
 
@@ -86,9 +87,9 @@ then renamed to `gemma-4-31b-reasoning`, with thinking on by default, so
 `gemma-4-31b` is now served by the config row alone (see
 [Model Inventory](model-inventory.md)).
 
-For the same reason, don't add the eight DB-only models (`granite-4-h-tiny`,
+For the same reason, don't add the nine DB-only models (`granite-4-h-tiny`,
 `minilm-embedding`, `ministral-3-14b`, `qwen3-omni`, `qwen3-vl-32b`,
-`qwen3-vl-embedding-8b`, `qwen3-8-27b`, `qwen3-reranker-4b`) to the configmap. They are fully priced via
+`qwen3-vl-embedding-8b`, `qwen3-8-27b`, `qwen3-reranker-4b`, `whisper-large-v3`) to the configmap. They are fully priced via
 [model-catalog.json](../scripts/model-catalog.json); listing them in both places
 would only create duplicate deployments and a second place for costs to drift.
 
@@ -132,6 +133,15 @@ costs to serve.
   matters because this model routes through the fork's custom `aihpi-provider`.
   **Whether cost tracking fires for it at all is still unverified** — confirm
   against a real `LiteLLM_SpendLogs` row before relying on its spend figures.
+- **`whisper-large-v3`** logged `spend = 0` in the first test on 2026-12-08:
+  ten requests of 13 s each through the gateway left the key's `spend` in
+  `/key/info` unchanged after six minutes, where the registered rate should
+  have added 0.00325. Requests are logged; only the weighted spend is missing.
+  The cause is not found yet. The gateway response carries
+  `"duration": "13.0"` as a string and `"usage": null`, so a first place to
+  look is how the fork derives the audio duration for
+  `input_cost_per_second`. Until that is fixed, Whisper usage is invisible to
+  budgets and to the collapsed spend figure.
 - **`qwen3-reranker-4b`** logs `spend = 0` on every request, whatever rate is
   registered. LiteLLM prices rerank calls per query, as
   `input_cost_per_query x search_units`, and only when the backend response
@@ -219,11 +229,12 @@ change and sync `litellm-prod-app`, rather than applying the repo by hand.
 ### Verifying it worked
 
 ```bash
-# Costs the proxy currently has loaded
+# Costs the proxy currently has loaded: in and out per 1M tokens, then per audio hour
 curl -sS https://api.aisc.hpi.de/model/info -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
   | jq -r '.data[] | [.model_name,
       ((.litellm_params.input_cost_per_token  // .model_info.input_cost_per_token  // 0) * 1e6),
-      ((.litellm_params.output_cost_per_token // .model_info.output_cost_per_token // 0) * 1e6)] | @tsv'
+      ((.litellm_params.output_cost_per_token // .model_info.output_cost_per_token // 0) * 1e6),
+      ((.litellm_params.input_cost_per_second // .model_info.input_cost_per_second  // 0) * 3600)] | @tsv'
 ```
 
 Then make one real request and confirm the spend row is non-zero — this is the

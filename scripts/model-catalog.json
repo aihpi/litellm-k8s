@@ -179,6 +179,16 @@
         "output_cost_per_token": 0.0
       },
       "model_info": { "mode": "rerank" }
+    },
+    {
+      "model_name": "whisper-large-v3",
+      "litellm_params": {
+        "model": "openai/whisper-large-v3",
+        "api_base": "http://whisper-large-v3-service:8000/v1",
+        "api_key": "dummy",
+        "input_cost_per_second": 2.5e-5
+      },
+      "model_info": { "mode": "audio_transcription" }
     }
   ]
 }
