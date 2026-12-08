@@ -1,0 +1,101 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: whisper-large-v3
+  labels:
+    app: whisper-large-v3
+spec:
+  replicas: 1
+  # Recreate, not RollingUpdate, as for gemma-4-31b: the default surge pod
+  # needs a second free A30 and stays Pending when none is free. Costs a few
+  # minutes of downtime per rollout.
+  strategy:
+    type: Recreate
+  # Must exceed the startup probe ceiling (120 x 15s = 30 min).
+  progressDeadlineSeconds: 2100
+  selector:
+    matchLabels:
+      app: whisper-large-v3
+  template:
+    metadata:
+      labels:
+        app: whisper-large-v3
+    spec:
+      runtimeClassName: nvidia
+      nodeSelector:
+        accelerator: a30
+      containers:
+        - name: vllm
+          # vLLM 0.20.0, the same digest as gemma-4-31b and ministral-3-14b.
+          image: vllm/vllm-openai@sha256:04563c302537a91aa49ebdfbceda96111c5712275999b7e8804fa598f0b5641d
+          command: ["/bin/bash", "-c"]
+          args:
+            # The image has the Whisper model code and /v1/audio/transcriptions,
+            # but not the audio extra (av, scipy, soundfile), so no request
+            # could decode audio.
+            # shortcut: the packages are installed at every pod start and need
+            # PyPI; build a derived image when a second audio model arrives
+            # or PyPI must not be a start-up dependency.
+            # The four packages are what `vllm[audio]==0.20.0` adds to this
+            # image. Pinned and with --no-deps, so that the install cannot
+            # replace torch or another package of the image; check the list
+            # again when the image digest changes.
+            - |
+              set -e
+              uv pip install --system --no-deps av==19.0.2 scipy==1.18.1 soundfile==0.14.0 soxr==1.2.0
+              exec python3 -m vllm.entrypoints.openai.api_server \
+                --model openai/whisper-large-v3 \
+                --served-model-name whisper-large-v3 \
+                --port 8000
+          ports:
+            - containerPort: 8000
+          # Generous on purpose: the first start downloads ~3 GB of weights
+          # and installs the audio extra before /health answers.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 15
+            failureThreshold: 120
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 5
+          env:
+            - name: HUGGING_FACE_HUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: litellm-secret
+                  key: HF_TOKEN
+            # vLLM rejects audio files over 25 MB by default. Callers send
+            # 16 kHz mono: one hour is ~80 MB as FLAC and ~14 MB as Opus
+            # (115 MB as WAV, which does not fit).
+            - name: VLLM_MAX_AUDIO_CLIP_FILESIZE_MB
+              value: "100"
+          volumeMounts:
+            - name: model-cache
+              mountPath: /root/.cache/huggingface
+          # Same sizing as qwen3-reranker-4b: one A30, modest host resources.
+          # Audio decoding and resampling run on the CPU.
+          resources:
+            limits:
+              nvidia.com/gpu: "1"
+              memory: "32Gi"
+              cpu: "8"
+            requests:
+              nvidia.com/gpu: "1"
+              memory: "16Gi"
+              cpu: "4"
+      volumes:
+        - name: model-cache
+          persistentVolumeClaim:
+            claimName: whisper-large-v3-cache

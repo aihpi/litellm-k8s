@@ -50,3 +50,6 @@ resources:
   - qwen3-reranker-4b/pvc.yaml
   - qwen3-reranker-4b/deployment.yaml
   - qwen3-reranker-4b/service.yaml
+  - whisper-large-v3/pvc.yaml
+  - whisper-large-v3/deployment.yaml
+  - whisper-large-v3/service.yaml

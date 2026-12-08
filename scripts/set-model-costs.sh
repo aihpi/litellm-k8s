@@ -130,17 +130,20 @@ echo "done: ${updated} ${verb}, ${unchanged} unchanged, ${skipped} skipped, ${co
 if [ "${DRY_RUN}" = false ] && [ "${failed}" -eq 0 ] && [ "${updated}" -gt 0 ]; then
   echo
   echo "Costs now visible to the proxy:"
-  # Image models price per image, not per token, so report them on their own line
-  # instead of showing a misleading in=$0.0000 out=$0.0000.
+  # Image models price per image and audio models per second, not per token, so
+  # report them on their own line instead of showing a misleading in=$0.0000
+  # out=$0.0000.
   curl -sS -f "${LITELLM_URL}/model/info" -H "Authorization: Bearer ${MASTER_KEY}" \
     | jq -r '.data[]
       | [.model_name,
          ((.litellm_params.input_cost_per_token  // .model_info.input_cost_per_token  // 0) * 1000000),
          ((.litellm_params.output_cost_per_token // .model_info.output_cost_per_token // 0) * 1000000),
-         (.litellm_params.input_cost_per_image   // .model_info.input_cost_per_image   // 0)]
+         (.litellm_params.input_cost_per_image   // .model_info.input_cost_per_image   // 0),
+         ((.litellm_params.input_cost_per_second // .model_info.input_cost_per_second  // 0) * 3600)]
       | @tsv' \
     | sort -u \
     | awk -F'\t' '$4 > 0 { printf "  %-24s $%.4f / image\n", $1, $4; next }
+                         $5 > 0 { printf "  %-24s $%.4f / audio hour\n", $1, $5; next }
                          { printf "  %-24s in=$%-8.4f out=$%-8.4f / 1M tokens\n", $1, $2, $3 }'
 fi
 
