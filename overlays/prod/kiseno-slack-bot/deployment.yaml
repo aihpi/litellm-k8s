@@ -50,6 +50,10 @@ spec:
             # Shown in the "log in once at the LLM portal" reply.
             - name: LLM_PORTAL_URL
               value: https://api.aisc.hpi.de/ui
+            # LiteLLM model that transcribes audio and video files people attach
+            # in Slack.
+            - name: TRANSCRIPTION_MODEL
+              value: whisper-large-v3
             - name: SLACK_APP_TOKEN
               valueFrom:
                 secretKeyRef:
