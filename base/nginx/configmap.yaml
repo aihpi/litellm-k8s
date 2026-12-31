@@ -134,6 +134,13 @@ data:
           proxy_buffering                    off;
           proxy_read_timeout                 300s;
 
+          # Images for vision models travel base64-encoded inside the JSON
+          # body of /v1/chat/completions (and /v1/messages, /v1/responses), and
+          # as multipart on /v1/images/edits. nginx's default of 1 MB rejected
+          # them with 413. 50m holds several photos of a few MB each after the
+          # 33 % base64 overhead.
+          client_max_body_size               50m;
+
           # Prevent Nginx from appending or stripping slashes
           proxy_redirect off;
         }
