@@ -79,7 +79,7 @@ spec:
                 --enable-chunked-prefill \
                 --gpu-memory-utilization 0.95 \
                 --limit-mm-per-prompt '{"image": 4}' \
-                --mm-processor-kwargs '{"max_soft_tokens": 1120}' \
+                --mm-processor-kwargs '{"max_soft_tokens": 280}' \
                 --enable-auto-tool-choice \
                 --reasoning-parser gemma4 \
                 --tool-call-parser gemma4 \
